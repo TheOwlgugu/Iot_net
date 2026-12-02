@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>传感器监测台</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo-data.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <h1>传感器监测台</h1>
+    <span class="preview">示例数据</span>
+  </header>
+  <main class="workspace">
+    <aside class="devices" aria-labelledby="device-heading">
+      <div class="sidebar-heading">
+        <h2 id="device-heading">设备列表</h2>
+        <span id="device-count"></span>
+      </div>
+      <ul id="device-list"></ul>
+    </aside>
+    <div class="workbench">
+      <section class="panel display" aria-labelledby="display-heading">
+        <div class="panel-heading">
+          <div>
+            <p class="device-caption" id="device-caption"></p>
+            <h2 id="display-heading">实时数据</h2>
+          </div>
+          <p id="display-note" class="muted"></p>
+          <button type="button" id="load-more" class="more" hidden>加载更早记录</button>
+        </div>
+        <div id="display-content" class="display-content"></div>
+      </section>
+      <section class="panel controls" aria-labelledby="controls-heading">
+        <div class="panel-heading">
+          <h2 id="controls-heading">操作台</h2>
+          <span class="muted">北京时间 UTC+8</span>
+        </div>
+        <div class="operations" aria-label="设备操作">
+          <button type="button" data-mode="live" aria-pressed="true">实时数据</button>
+          <button type="button" data-mode="chart" aria-pressed="false">监控图</button>
+          <button type="button" data-mode="history" aria-pressed="false">历史数据</button>
+          <button type="button" data-mode="download" aria-pressed="false">下载数据</button>
+        </div>
+        <form id="controls-form">
+          <div id="query-fields" class="fields" hidden>
+            <label>数据类型<select id="metric" name="metric"></select></label>
+          </div>
+          <div id="download-fields" class="fields" hidden>
+            <label>开始时间<input id="start" type="datetime-local" step="60"></label>
+            <label>结束时间<input id="end" type="datetime-local" step="60"></label>
+            <button type="submit" id="download-button">下载 JSON</button>
+          </div>
+        </form>
+        <p id="feedback" class="feedback" role="status"></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -4,7 +4,7 @@ const demoData = (() => {
   const metrics = [
     { id: 0, name: "光照", unit: "", decimals: 0 },
     { id: 1, name: "温度", unit: "°C", decimals: 2 },
-    { id: 2, name: "CO₂", unit: "ppm", decimals: 0 },
+    { id: 2, name: "CO₂", fileName: "CO2", unit: "ppm", decimals: 0 },
     { id: 3, name: "湿度", unit: "%", decimals: 2 },
     { id: 4, name: "PM2.5", unit: "µg/m³", decimals: 0 },
     { id: 5, name: "土壤湿度", unit: "%", decimals: 1 },

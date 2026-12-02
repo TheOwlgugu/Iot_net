@@ -6,14 +6,25 @@
   <title>传感器监测台</title>
   <link rel="stylesheet" href="styles.css">
   <script src="demo-data.js" defer></script>
+  <script src="data-source.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <header class="masthead">
     <h1>传感器监测台</h1>
-    <span class="preview">示例数据</span>
+    <span class="preview" id="demo-label" hidden>示例数据</span>
+    <button class="logout" id="logout" type="button" hidden>退出登录</button>
   </header>
-  <main class="workspace">
+  <main class="login-page" id="login-page" hidden>
+    <form id="login-form" class="panel login-panel">
+      <h2>登录传感器监测台</h2>
+      <label>用户名<input name="username" autocomplete="username" maxlength="128" required></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+      <button type="submit">登录</button>
+      <p class="feedback" id="login-feedback" role="status"></p>
+    </form>
+  </main>
+  <main class="workspace" id="workspace" hidden>
     <aside class="devices" aria-labelledby="device-heading">
       <div class="sidebar-heading">
         <h2 id="device-heading">设备列表</h2>

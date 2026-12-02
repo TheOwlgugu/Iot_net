@@ -32,6 +32,19 @@ button:disabled { cursor: default; opacity: .65; }
   color: #f4fbff;
 }
 .preview { color: #bee8e1; font-size: .875rem; }
+.logout {
+  color: white;
+  background: transparent;
+  border: 1px solid #7690a4;
+  border-radius: 8px;
+  padding: .5rem .8rem;
+}
+.login-page { display: grid; place-items: start center; padding: clamp(1rem, 10vh, 6rem) 1rem; }
+.login-panel { display: grid; gap: 1rem; width: min(100%, 26rem); }
+.login-panel label { display: grid; gap: .4rem; }
+.login-panel input, .login-panel button { border: 1px solid #bacbd8; border-radius: 8px; padding: .65rem .8rem; }
+.login-panel button { color: white; background: var(--accent); border-color: var(--accent); }
+.login-panel .feedback { margin: 0; }
 .workspace {
   display: grid;
   grid-template-columns: clamp(10.5rem, 20vw, 15rem) minmax(0, 1fr);

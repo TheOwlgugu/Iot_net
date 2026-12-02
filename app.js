@@ -13,10 +13,18 @@ const operations = [...document.querySelectorAll("[data-mode]")];
 const statusLabel = { online: "在线", offline: "离线", unknown: "暂无状态" };
 const zone = "Asia/Shanghai";
 const day = 86_400_000;
-const pageSize = 50;
 const clock = new Intl.DateTimeFormat("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const date = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
-const state = { device: demoData.devices[0], mode: "live", metric: demoData.metrics[1], cooldown: 0 };
+const state = { devices: [], device: null, mode: "live", metric: demoData.metrics[1], cooldown: 0 };
+const workspace = byId("workspace");
+const loginPage = byId("login-page");
+const loginForm = byId("login-form");
+const loginFeedback = byId("login-feedback");
+const logout = byId("logout");
+let dashboard = null;
+let view = null;
+let polling = false;
+let downloading = false;
 
 const formatId = (id) => String(id).padStart(3, "0");
 const formatTime = (time) => date.format(time) + " " + clock.format(time);
@@ -31,8 +39,9 @@ function make(tag, value) {
 
 function renderDevices() {
   const scroll = list.scrollTop;
-  byId("device-count").textContent = demoData.devices.length + " 台";
-  list.replaceChildren(...demoData.devices.map((device) => {
+  byId("device-count").textContent = state.devices.length + " 台";
+  const focused = document.activeElement?.dataset.deviceId;
+  list.replaceChildren(...state.devices.map((device) => {
     const item = make("li");
     const button = make("button", formatId(device.id));
     const status = statusLabel[device.status];
@@ -44,19 +53,20 @@ function renderDevices() {
     button.dataset.deviceId = device.id;
     button.title = status;
     button.setAttribute("aria-label", "设备 " + formatId(device.id) + "，" + status);
-    button.setAttribute("aria-pressed", String(device === state.device));
+    button.setAttribute("aria-pressed", String(device.id === state.device?.id));
     button.append(dot);
     item.append(button);
     return item;
   }));
+  if (focused) list.querySelector('[data-device-id="' + focused + '"]')?.focus({ preventScroll: true });
   list.scrollTop = scroll;
 }
 
-function renderLive(now) {
+function renderLive(rows) {
   const cards = make("div");
   cards.className = "metrics";
   for (const metric of demoData.metrics) {
-    const row = demoData.latest(state.device, metric, now);
+    const row = rows.find(item => item.dataType === metric.id);
     const card = make("div");
     const value = make("p", row ? row.value.toFixed(metric.decimals) : "");
     value.className = "metric-value";
@@ -138,9 +148,7 @@ function empty(message) {
   content.replaceChildren(paragraph);
 }
 
-function renderChart(now) {
-  const start = midnight(now);
-  const rows = demoData.history(state.device, state.metric, start, start + day, now);
+function renderChart(rows, start) {
   if (!rows.length) {
     chart = null;
     empty("今天暂无该指标的记录。");
@@ -149,7 +157,7 @@ function renderChart(now) {
   const canvas = chart?.canvas ?? make("canvas");
   canvas.className = "chart";
   canvas.setAttribute("role", "img");
-  const title = state.metric.name + "，" + date.format(now) + "全天趋势，已有 " + rows.length + " 条记录";
+  const title = state.metric.name + "，" + date.format(start) + "全天趋势，已有 " + rows.length + " 条记录";
   canvas.setAttribute("aria-label", title);
   canvas.textContent = title;
   if (!canvas.isConnected) content.replaceChildren(canvas);
@@ -157,12 +165,7 @@ function renderChart(now) {
   drawChart(canvas, rows, start, state.metric);
 }
 
-function renderHistory(now) {
-  const rows = demoData.history(state.device, state.metric, now - 7 * day, now + 1, now).reverse();
-  if (!rows.length) {
-    empty("暂无该指标的历史记录。");
-    return;
-  }
+function renderHistory(current) {
   const table = make("table");
   table.className = "table";
   table.setAttribute("aria-label", state.metric.name + "历史记录");
@@ -173,23 +176,42 @@ function renderHistory(now) {
     header.append(cell);
   }
   const body = table.createTBody();
-  let offset = 0;
-  function appendPage() {
-    for (const row of rows.slice(offset, offset + pageSize)) {
-      const record = body.insertRow();
-      for (const value of [formatTime(row.time), row.value.toFixed(state.metric.decimals), state.metric.unit]) {
-        record.insertCell().textContent = value;
+  let cursor = null;
+  let loading = false;
+  async function appendPage() {
+    if (loading) return;
+    loading = true;
+    loadMore.disabled = true;
+    try {
+      const result = await dataSource.history(state.device, state.metric, cursor, current.signal);
+      if (current.signal.aborted) return;
+      if (!body.rows.length && !result.items.length) empty("暂无该指标的历史记录。");
+      else if (!table.isConnected) content.replaceChildren(table);
+      for (const row of result.items) {
+        const record = body.insertRow();
+        for (const value of [formatTime(row.time), row.value.toFixed(state.metric.decimals), state.metric.unit]) {
+          record.insertCell().textContent = value;
+        }
       }
+      cursor = result.nextCursor;
+      loadMore.hidden = cursor === null;
+      loadMore.textContent = "加载更早记录";
+      feedback.textContent = "";
+    } catch (error) {
+      if (!reportError(error, current.signal)) return;
+      if (!body.rows.length) empty("历史记录加载失败。");
+      loadMore.hidden = false;
+      loadMore.textContent = "重试加载";
+    } finally {
+      loading = false;
+      if (!current.signal.aborted) loadMore.disabled = false;
     }
-    offset += pageSize;
-    loadMore.hidden = offset >= rows.length;
   }
   loadMore.onclick = appendPage;
   content.onscroll = () => {
-    if (!loadMore.hidden && content.scrollTop + content.clientHeight >= content.scrollHeight - 32) appendPage();
+    if (cursor !== null && content.scrollTop + content.clientHeight >= content.scrollHeight - 32) appendPage();
   };
   appendPage();
-  content.replaceChildren(table);
 }
 
 function filenameTime(input) {
@@ -197,7 +219,7 @@ function filenameTime(input) {
 }
 
 function downloadName() {
-  return formatId(state.device.id) + "_" + state.metric.name + "_" +
+  return formatId(state.device.id) + "_" + (state.metric.fileName || state.metric.name) + "_" +
     filenameTime(startInput.value) + "至" + filenameTime(endInput.value) + ".json";
 }
 
@@ -216,42 +238,88 @@ function renderDownload() {
   content.replaceChildren(details);
 }
 
-function renderView(now = Date.now()) {
+function renderView() {
+  view?.abort();
+  view = new AbortController();
+  view.loading = false;
   chart = null;
   content.onscroll = null;
   loadMore.hidden = true;
   loadMore.onclick = null;
   content.scrollTop = 0;
   const operation = operations.find((button) => button.dataset.mode === state.mode);
-  byId("device-caption").textContent = "设备 " + formatId(state.device.id) + " · " + statusLabel[state.device.status];
+  updateCaption();
   byId("display-heading").textContent = operation.textContent;
   const note = byId("display-note");
   note.textContent = "";
   note.hidden = state.mode !== "live" && state.mode !== "chart";
-  byId("query-fields").hidden = state.mode === "live";
-  byId("download-fields").hidden = state.mode !== "download";
-  if (state.mode === "live") {
-    renderLive(now);
-    byId("display-note").textContent = "刷新于 " + clock.format(now);
+  byId("query-fields").hidden = !state.device || state.mode === "live";
+  byId("download-fields").hidden = !state.device || state.mode !== "download";
+  if (!state.device) {
+    empty("暂无登记设备。");
+    return;
   }
-  if (state.mode === "chart") {
-    renderChart(now);
-    byId("display-note").textContent = date.format(now) + " · " + state.metric.name + (state.metric.unit ? " (" + state.metric.unit + ")" : "");
-  }
-  if (state.mode === "history") renderHistory(now);
+  empty("正在读取数据…");
+  if (state.mode === "live" || state.mode === "chart") refreshView();
+  if (state.mode === "history") renderHistory(view);
   if (state.mode === "download") renderDownload();
+}
+
+function updateCaption() {
+  byId("device-caption").textContent = state.device
+    ? "设备 " + formatId(state.device.id) + " · " + statusLabel[state.device.status]
+    : "设备";
+}
+
+function reportError(error, signal) {
+  if (signal?.aborted) return false;
+  if (error.status === 401 && !demoMode) {
+    showLogin("会话已结束，请重新登录。");
+    return false;
+  }
+  feedback.textContent = error.message || "请求失败，请稍后重试。";
+  return true;
+}
+
+async function refreshView() {
+  const current = view;
+  if (!current || current.loading || !state.device || !["live", "chart"].includes(state.mode)) return;
+  current.loading = true;
+  const now = Date.now();
+  const isLive = state.mode === "live";
+  const start = midnight(now);
+  try {
+    const result = isLive
+      ? await dataSource.latest(state.device, current.signal)
+      : await dataSource.chart(state.device, state.metric, start, start + day, current.signal);
+    if (current.signal.aborted) return;
+    if (isLive) {
+      renderLive(result);
+      byId("display-note").textContent = "刷新于 " + clock.format(Date.now());
+    } else {
+      renderChart(result.items, start);
+      byId("display-note").textContent = date.format(start) + " · " + state.metric.name +
+        (state.metric.unit ? " (" + state.metric.unit + ")" : "") +
+        (result.truncated ? " · 仅显示前 20,000 条" : "");
+    }
+    current.loaded = true;
+  } catch (error) {
+    if (reportError(error, current.signal) && !current.loaded) empty("数据加载失败。");
+  } finally {
+    current.loading = false;
+  }
 }
 
 function updateCooldown() {
   const remaining = Math.max(0, Math.ceil((state.cooldown - Date.now()) / 1000));
-  downloadButton.disabled = remaining > 0;
-  downloadButton.textContent = remaining ? "请等待 " + remaining + " 秒" : "下载 JSON";
+  downloadButton.disabled = downloading || remaining > 0;
+  downloadButton.textContent = downloading ? "正在下载…" : remaining ? "请等待 " + remaining + " 秒" : "下载 JSON";
 }
 
 list.addEventListener("click", (event) => {
   const button = event.target.closest("[data-device-id]");
   if (!button) return;
-  state.device = demoData.devices.find((device) => device.id === Number(button.dataset.deviceId));
+  state.device = state.devices.find((device) => device.id === Number(button.dataset.deviceId));
   list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
   button.setAttribute("aria-pressed", "true");
   feedback.textContent = "";
@@ -275,36 +343,48 @@ select.addEventListener("change", () => {
 for (const input of [startInput, endInput]) {
   input.addEventListener("change", () => {
     feedback.textContent = "";
-    renderDownload();
+    if (state.device && state.mode === "download") renderDownload();
   });
 }
 
-byId("controls-form").addEventListener("submit", (event) => {
+byId("controls-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (state.mode !== "download" || Date.now() < state.cooldown) return;
+  if (state.mode !== "download" || !state.device || downloading || Date.now() < state.cooldown) return;
   const start = Date.parse(startInput.value + ":00+08:00");
   const end = Date.parse(endInput.value + ":00+08:00");
   if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end || end - start > 7 * day) {
     feedback.textContent = "请选择有效的起止时间，开始时间须早于结束时间，跨度最多 7 天。";
     return;
   }
-  state.cooldown = Date.now() + 10_000;
+  const signal = dashboard.signal;
+  const filename = downloadName();
+  downloading = true;
   updateCooldown();
-  const rows = demoData.history(state.device, state.metric, start, end, Date.now());
-  if (!rows.length) {
-    feedback.textContent = "所选时段暂无记录。";
-    return;
+  const requested = Date.now();
+  try {
+    const blob = await dataSource.download(state.device, state.metric, start, end, signal);
+    if (signal.aborted) return;
+    state.cooldown = requested + 10_000;
+    const url = URL.createObjectURL(blob);
+    const link = make("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    feedback.textContent = "已发起下载。";
+  } catch (error) {
+    if (reportError(error, signal)) {
+      if (error.retryAfter) state.cooldown = Date.now() + error.retryAfter * 1000;
+      else if (error.status === 413) state.cooldown = requested + 10_000;
+    }
+  } finally {
+    if (!signal.aborted) {
+      downloading = false;
+      updateCooldown();
+    }
   }
-  const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = make("a");
-  link.href = url;
-  link.download = downloadName();
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  feedback.textContent = "已发起下载，共 " + rows.length + " 条示例记录。";
 });
 
 for (const metric of demoData.metrics) {
@@ -317,12 +397,97 @@ const now = Date.now();
 startInput.value = localInput(midnight(now));
 endInput.value = localInput(Math.floor(now / 60_000) * 60_000 + 60_000);
 content.tabIndex = 0;
-renderDevices();
-renderView(now);
 setInterval(updateCooldown, 250);
 
-function refreshVisibleData() {
-  if (!document.hidden && (state.mode === "live" || state.mode === "chart")) renderView();
+async function refreshVisibleData() {
+  if (!dashboard || document.hidden || polling) return;
+  const signal = dashboard.signal;
+  polling = true;
+  try {
+    const currentId = state.device?.id;
+    const devices = await dataSource.devices(signal);
+    if (signal.aborted) return;
+    const selectedId = state.device?.id;
+    state.devices = devices;
+    state.device = devices.find(device => device.id === selectedId) ?? devices[0] ?? null;
+    renderDevices();
+    if (!view || state.device?.id !== selectedId) {
+      renderView();
+    } else {
+      updateCaption();
+      if (currentId === selectedId) await refreshView();
+    }
+  } catch (error) {
+    reportError(error, signal);
+  } finally {
+    if (!signal.aborted) polling = false;
+  }
 }
+
+function showLogin(message = "") {
+  dashboard?.abort();
+  view?.abort();
+  dashboard = null;
+  view = null;
+  chart = null;
+  polling = false;
+  downloading = false;
+  state.devices = [];
+  state.device = null;
+  state.cooldown = 0;
+  list.replaceChildren();
+  content.replaceChildren();
+  workspace.hidden = true;
+  logout.hidden = true;
+  loginPage.hidden = false;
+  loginFeedback.textContent = message;
+}
+
+function showDashboard() {
+  dashboard = new AbortController();
+  loginPage.hidden = true;
+  workspace.hidden = false;
+  logout.hidden = demoMode;
+  byId("demo-label").hidden = !demoMode;
+  feedback.textContent = "";
+  empty("正在读取设备列表…");
+  refreshVisibleData();
+}
+
+loginForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = loginForm.querySelector("button");
+  button.disabled = true;
+  loginFeedback.textContent = "正在登录…";
+  try {
+    await dataSource.login(Object.fromEntries(new FormData(loginForm)));
+    loginForm.reset();
+    showDashboard();
+  } catch (error) {
+    loginFeedback.textContent = error.message +
+      (error.retryAfter ? " 剩余 " + error.retryAfter + " 秒。" : "");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+logout.addEventListener("click", async () => {
+  logout.disabled = true;
+  try {
+    await dataSource.logout();
+    showLogin();
+  } catch (error) {
+    reportError(error);
+  } finally {
+    logout.disabled = false;
+  }
+});
+
+if (demoMode) showDashboard();
+else dataSource.session().then(result => {
+  if (result.authenticated) showDashboard();
+  else showLogin();
+}).catch(error => showLogin(error.message));
+
 setInterval(refreshVisibleData, 10_000);
 document.addEventListener("visibilitychange", refreshVisibleData);
